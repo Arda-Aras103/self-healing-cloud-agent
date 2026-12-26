@@ -273,6 +273,11 @@ func NewHTTPHandler(pub Publisher, queueName string, logger *slog.Logger) http.H
 
 		var event LogEvent
 		if err := dec.Decode(&event); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body exceeds maximum allowed size"})
+				return
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("invalid JSON payload: %v", err)})
 			return
 		}

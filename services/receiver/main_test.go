@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,17 +17,19 @@ type fakeAcker struct {
 	acked       bool
 	nacked      bool
 	nackRequeue bool
+	ackErr      error
+	nackErr     error
 }
 
 func (f *fakeAcker) Ack(_ bool) error {
 	f.acked = true
-	return nil
+	return f.ackErr
 }
 
 func (f *fakeAcker) Nack(_ bool, requeue bool) error {
 	f.nacked = true
 	f.nackRequeue = requeue
-	return nil
+	return f.nackErr
 }
 
 func discardLogger() *slog.Logger {
@@ -173,5 +176,108 @@ func TestHandleDeliveryWebhookTimeoutRequeues(t *testing.T) {
 	}
 	if !acker.nacked || !acker.nackRequeue {
 		t.Fatalf("expected Nack(requeue=true) on timeout, got %+v", acker)
+	}
+}
+
+func TestShouldAlertAndRouterDefaults(t *testing.T) {
+	if !ShouldAlert("high") || !ShouldAlert(" CRITICAL ") {
+		t.Fatal("expected HIGH and CRITICAL to trigger alerts")
+	}
+	if ShouldAlert("LOW") || ShouldAlert("MEDIUM") || ShouldAlert("") {
+		t.Fatal("expected LOW/MEDIUM/empty not to trigger alerts")
+	}
+
+	router := NewIncidentRouter("   ", 0, discardLogger())
+	if router.httpClient.Timeout != defaultWebhookTimeout {
+		t.Fatalf("expected default timeout %v, got %v", defaultWebhookTimeout, router.httpClient.Timeout)
+	}
+	if err := router.SendWebhook(context.Background(), IncidentEvent{Service: "api"}); err != nil {
+		t.Fatalf("expected no-op nil error when webhookURL is empty, got %v", err)
+	}
+
+	badRouter := NewIncidentRouter("://bad-url", time.Second, discardLogger())
+	if err := badRouter.SendWebhook(context.Background(), IncidentEvent{Service: "api"}); err == nil {
+		t.Fatal("expected request build error for malformed webhook URL")
+	}
+}
+
+func TestHandleDeliveryHighWithoutWebhookAndAckNackErrors(t *testing.T) {
+	t.Run("high severity without webhook still acks", func(t *testing.T) {
+		router := NewIncidentRouter("", time.Second, discardLogger())
+		acker := &fakeAcker{}
+		payload := []byte(`{"service":"auth-api","environment":"prod","severity":"CRITICAL","original_log":"panic"}`)
+		if err := router.HandleDelivery(context.Background(), payload, acker); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !acker.acked || acker.nacked {
+			t.Fatalf("expected Ack without webhook, got %+v", acker)
+		}
+	})
+
+	t.Run("malformed payload nack error propagates", func(t *testing.T) {
+		router := NewIncidentRouter("", time.Second, discardLogger())
+		acker := &fakeAcker{nackErr: errors.New("channel closed")}
+		err := router.HandleDelivery(context.Background(), []byte(`{bad`), acker)
+		if err == nil || !errors.Is(err, acker.nackErr) {
+			t.Fatalf("expected wrapped nack error, got %v", err)
+		}
+	})
+
+	t.Run("webhook failure nack error propagates", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer srv.Close()
+
+		router := NewIncidentRouter(srv.URL, time.Second, discardLogger())
+		acker := &fakeAcker{nackErr: errors.New("nack failed")}
+		payload := []byte(`{"service":"auth-api","environment":"staging","severity":"HIGH","original_log":"502"}`)
+		err := router.HandleDelivery(context.Background(), payload, acker)
+		if err == nil || !errors.Is(err, acker.nackErr) {
+			t.Fatalf("expected wrapped nack error after webhook failure, got %v", err)
+		}
+	})
+
+	t.Run("ack error propagates", func(t *testing.T) {
+		router := NewIncidentRouter("", time.Second, discardLogger())
+		acker := &fakeAcker{ackErr: errors.New("ack failed")}
+		payload := []byte(`{"service":"auth-api","environment":"dev","severity":"LOW","original_log":"ok"}`)
+		err := router.HandleDelivery(context.Background(), payload, acker)
+		if err == nil || !errors.Is(err, acker.ackErr) {
+			t.Fatalf("expected wrapped ack error, got %v", err)
+		}
+	})
+}
+
+func TestLoadConfigAndDialWithRetryCancel(t *testing.T) {
+	t.Setenv("RABBITMQ_URL", "")
+	t.Setenv("INCIDENTS_QUEUE", "")
+	t.Setenv("ALERT_WEBHOOK_URL", "")
+	t.Setenv("WEBHOOK_TIMEOUT", "")
+
+	cfg := loadConfig()
+	if cfg.RabbitMQURL != defaultRabbitMQURL || cfg.IncidentsQueue != defaultIncidentsQueue || cfg.WebhookTimeout != defaultWebhookTimeout {
+		t.Fatalf("unexpected default config: %+v", cfg)
+	}
+
+	t.Setenv("RABBITMQ_URL", "amqp://broker:5672/")
+	t.Setenv("INCIDENTS_QUEUE", "alerts_q")
+	t.Setenv("ALERT_WEBHOOK_URL", " https://hooks.example/alert ")
+	t.Setenv("WEBHOOK_TIMEOUT", "12s")
+	cfg2 := loadConfig()
+	if cfg2.RabbitMQURL != "amqp://broker:5672/" || cfg2.IncidentsQueue != "alerts_q" || cfg2.AlertWebhookURL != "https://hooks.example/alert" || cfg2.WebhookTimeout != 12*time.Second {
+		t.Fatalf("unexpected custom config: %+v", cfg2)
+	}
+
+	t.Setenv("WEBHOOK_TIMEOUT", "not-a-duration")
+	cfg3 := loadConfig()
+	if cfg3.WebhookTimeout != defaultWebhookTimeout {
+		t.Fatalf("invalid duration should fall back to default, got %v", cfg3.WebhookTimeout)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := dialWithRetry(ctx, "amqp://127.0.0.1:1/", discardLogger()); err == nil {
+		t.Fatal("expected dialWithRetry to fail when context is cancelled")
 	}
 }
