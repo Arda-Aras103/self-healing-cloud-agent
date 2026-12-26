@@ -1,0 +1,27 @@
+---
+- name: Safely clear application cache in non-production environment
+  hosts: "{{ target_env | default('dev') }}"
+  gather_facts: false
+  become: false
+  vars:
+    service_name: "{{ target_service | default('app-service') }}"
+    env_name: "{{ target_env | default('dev') }}"
+    cache_dir: "/tmp/aiops-cache/{{ service_name }}"
+
+  tasks:
+    - name: Block automated cache clearing against production environment
+      ansible.builtin.assert:
+        that:
+          - env_name | lower not in ['prod', 'production']
+          - service_name is match('^[a-zA-Z0-9._-]+$')
+        fail_msg: "Refusing automated clear_cache for env={{ env_name }} service={{ service_name }}"
+
+    - name: Ensure isolated non-prod cache directory is absent
+      ansible.builtin.file:
+        path: "{{ cache_dir }}"
+        state: absent
+
+    - name: Record cache remediation summary
+      ansible.builtin.debug:
+        msg: "Validated clear_cache for service={{ service_name }} env={{ env_name }} path={{ cache_dir }} (check_mode={{ ansible_check_mode }})"
+      changed_when: false

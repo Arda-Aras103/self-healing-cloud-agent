@@ -1,21 +1,106 @@
 services:
   rabbitmq:
-    image: rabbitmq:management
-    container_name: rabbitmq_server 
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
     ports:
-      - "5672:5672"   
-      - "15672:15672" 
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
     environment:
-      - RABBITMQ_DEFAULT_USER=guest
-      - RABBITMQ_DEFAULT_PASS=guest
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-aiops}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-change_me_local}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - aiops_net
 
   postgres:
-    image: postgres:15-alpine 
-    container_name: postgres_db
+    image: postgres:15-alpine
+    restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres 
-      - POSTGRES_DB=aiopsdb     
+      POSTGRES_USER: ${POSTGRES_USER:-aiops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local}
+      POSTGRES_DB: ${POSTGRES_DB:-aiopsdb}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aiops} -d ${POSTGRES_DB:-aiopsdb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - aiops_net
 
+  ai-worker:
+    build:
+      context: .
+      dockerfile: services/ai-worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-aiops}:${RABBITMQ_PASS:-change_me_local}@rabbitmq:5672/
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aiops}:${POSTGRES_PASSWORD:-change_me_local}@postgres:5432/${POSTGRES_DB:-aiopsdb}
+      LOGS_QUEUE: ${LOGS_QUEUE:-logs_queue}
+      INCIDENTS_QUEUE: ${INCIDENTS_QUEUE:-incidents_queue}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      AI_MODE: ${AI_MODE:-auto}
+      REMEDIATION_DRY_RUN: ${REMEDIATION_DRY_RUN:-true}
+      ANSIBLE_PLAYBOOKS_DIR: /app/ansible/playbooks
+      ANSIBLE_INVENTORY: /app/ansible/inventory.ini
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    networks:
+      - aiops_net
+
+  producer:
+    build:
+      context: ./services/producer
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "${PRODUCER_PORT:-8080}:8080"
+    command: ["--mode", "${PRODUCER_MODE:-both}"]
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-aiops}:${RABBITMQ_PASS:-change_me_local}@rabbitmq:5672/
+      LOGS_QUEUE: ${LOGS_QUEUE:-logs_queue}
+      HTTP_ADDR: ":8080"
+      SIMULATE_INTERVAL: ${SIMULATE_INTERVAL:-3s}
+    networks:
+      - aiops_net
+
+  receiver:
+    build:
+      context: ./services/receiver
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-aiops}:${RABBITMQ_PASS:-change_me_local}@rabbitmq:5672/
+      INCIDENTS_QUEUE: ${INCIDENTS_QUEUE:-incidents_queue}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      WEBHOOK_TIMEOUT: ${WEBHOOK_TIMEOUT:-5s}
+    networks:
+      - aiops_net
+
+volumes:
+  pg_data:
+
+networks:
+  aiops_net:
+    driver: bridge

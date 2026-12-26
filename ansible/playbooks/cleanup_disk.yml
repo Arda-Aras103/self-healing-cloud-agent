@@ -1,0 +1,33 @@
+---
+- name: Safely clean temporary log artifacts in non-production environment
+  hosts: "{{ target_env | default('dev') }}"
+  gather_facts: false
+  become: false
+  vars:
+    service_name: "{{ target_service | default('app-service') }}"
+    env_name: "{{ target_env | default('dev') }}"
+    temp_log_dir: "/tmp/aiops-logs/{{ service_name }}"
+
+  tasks:
+    - name: Block automated disk cleanup against production environment
+      ansible.builtin.assert:
+        that:
+          - env_name | lower not in ['prod', 'production']
+          - service_name is match('^[a-zA-Z0-9._-]+$')
+        fail_msg: "Refusing automated cleanup_disk for env={{ env_name }} service={{ service_name }}"
+
+    - name: Inspect temporary log directory state
+      ansible.builtin.stat:
+        path: "{{ temp_log_dir }}"
+      register: temp_dir_stat
+
+    - name: Remove stale temporary log directory if present
+      ansible.builtin.file:
+        path: "{{ temp_log_dir }}"
+        state: absent
+      when: temp_dir_stat.stat.exists | default(false)
+
+    - name: Record disk cleanup summary
+      ansible.builtin.debug:
+        msg: "Validated cleanup_disk for service={{ service_name }} env={{ env_name }} (check_mode={{ ansible_check_mode }})"
+      changed_when: false

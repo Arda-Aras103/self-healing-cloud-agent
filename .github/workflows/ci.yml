@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  go-services:
+    name: Go (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [producer, receiver]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      - name: Check gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: Run go vet
+        run: go vet ./...
+      - name: Run unit tests with race detector
+        run: go test -race -v ./...
+      - name: Verify build
+        run: go build ./...
+
+  python-worker:
+    name: Python AI Worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: services/ai-worker/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/ai-worker/requirements.txt pytest
+      - name: Run pytest suite
+        run: pytest -v services/ai-worker/tests
+
+  yaml-validate:
+    name: YAML Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML
+        run: pip install PyYAML
+      - name: Validate Ansible playbooks and Docker Compose
+        run: |
+          python -c "import yaml, glob; files = glob.glob('ansible/playbooks/*.yml') + ['docker-compose.yml']; [yaml.safe_load(open(f)) for f in files]; print(f'Validated {len(files)} YAML files')"

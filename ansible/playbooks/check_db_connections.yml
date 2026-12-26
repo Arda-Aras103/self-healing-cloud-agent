@@ -1,0 +1,21 @@
+---
+- name: Run read-only database connection diagnostics in non-production environment
+  hosts: "{{ target_env | default('dev') }}"
+  gather_facts: false
+  become: false
+  vars:
+    service_name: "{{ target_service | default('app-service') }}"
+    env_name: "{{ target_env | default('dev') }}"
+
+  tasks:
+    - name: Block automated diagnostics runbook against production environment
+      ansible.builtin.assert:
+        that:
+          - env_name | lower not in ['prod', 'production']
+          - service_name is match('^[a-zA-Z0-9._-]+$')
+        fail_msg: "Refusing automated check_db_connections for env={{ env_name }} service={{ service_name }}"
+
+    - name: Report read-only DB connection pool diagnostic check
+      ansible.builtin.debug:
+        msg: "Validated check_db_connections diagnostic for service={{ service_name }} env={{ env_name }} (check_mode={{ ansible_check_mode }})"
+      changed_when: false
