@@ -343,3 +343,38 @@ func TestRabbitMQPublisherUnconnectedGuards(t *testing.T) {
 		t.Fatal("expected error when dialing with cancelled context")
 	}
 }
+
+func TestIngestBearerAuth(t *testing.T) {
+	pub := &mockPublisher{healthy: true}
+	handler := NewHTTPHandlerWithAuth(pub, "logs_queue", "super-secret-token", discardLogger())
+	payload := `{"service":"auth-api","environment":"dev","level":"ERROR","message":"timeout"}`
+
+	t.Run("rejects missing header", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/ingest", bytes.NewBufferString(payload))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+	})
+
+	t.Run("rejects wrong token", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/ingest", bytes.NewBufferString(payload))
+		req.Header.Set("Authorization", "Bearer wrong-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+	})
+
+	t.Run("accepts valid bearer token", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/ingest", bytes.NewBufferString(payload))
+		req.Header.Set("Authorization", "Bearer super-secret-token")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("expected 202, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+}

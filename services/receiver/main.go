@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -67,16 +68,39 @@ type IncidentRouter struct {
 	logger     *slog.Logger
 }
 
-// NewIncidentRouter builds an IncidentRouter with bounded HTTP timeout.
+// NewIncidentRouter builds an IncidentRouter with bounded HTTP timeout and redirect disabled.
 func NewIncidentRouter(webhookURL string, timeout time.Duration, logger *slog.Logger) *IncidentRouter {
 	if timeout <= 0 {
 		timeout = defaultWebhookTimeout
 	}
 	return &IncidentRouter{
 		webhookURL: strings.TrimSpace(webhookURL),
-		httpClient: &http.Client{Timeout: timeout},
-		logger:     logger,
+		httpClient: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return errors.New("webhook redirects are disabled")
+			},
+		},
+		logger: logger,
 	}
+}
+
+func validateWebhookURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid webhook URL: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("unsupported webhook URL scheme %q", parsed.Scheme)
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return errors.New("webhook URL must include a host")
+	}
+	if host == "169.254.169.254" || host == "metadata.google.internal" || host == "fd00:ec2::254" {
+		return fmt.Errorf("blocked cloud metadata webhook host %q", host)
+	}
+	return nil
 }
 
 // ParseIncident decodes and validates an IncidentEvent JSON payload.
@@ -113,6 +137,9 @@ func ShouldAlert(severity string) bool {
 func (r *IncidentRouter) SendWebhook(ctx context.Context, incident IncidentEvent) error {
 	if r.webhookURL == "" {
 		return nil
+	}
+	if err := validateWebhookURL(r.webhookURL); err != nil {
+		return err
 	}
 
 	payload, err := json.Marshal(incident)

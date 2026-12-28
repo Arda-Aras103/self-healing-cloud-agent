@@ -281,3 +281,48 @@ func TestLoadConfigAndDialWithRetryCancel(t *testing.T) {
 		t.Fatal("expected dialWithRetry to fail when context is cancelled")
 	}
 }
+
+func TestSendWebhookBlocksMetadataAndRedirects(t *testing.T) {
+	inc := IncidentEvent{
+		Service:     "auth-api",
+		Environment: "staging",
+		Severity:    "CRITICAL",
+		OriginalLog: "crash",
+	}
+
+	t.Run("blocks cloud metadata host", func(t *testing.T) {
+		router := NewIncidentRouter("http://169.254.169.254/latest/meta-data/", time.Second, discardLogger())
+		if err := router.SendWebhook(context.Background(), inc); err == nil {
+			t.Fatal("expected metadata webhook URL to be blocked")
+		}
+	})
+
+	t.Run("blocks non-http scheme", func(t *testing.T) {
+		router := NewIncidentRouter("file:///etc/passwd", time.Second, discardLogger())
+		if err := router.SendWebhook(context.Background(), inc); err == nil {
+			t.Fatal("expected non-http scheme to be blocked")
+		}
+	})
+
+	t.Run("disables redirects", func(t *testing.T) {
+		targetHit := false
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			targetHit = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer target.Close()
+
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL, http.StatusFound)
+		}))
+		defer redirector.Close()
+
+		router := NewIncidentRouter(redirector.URL, time.Second, discardLogger())
+		if err := router.SendWebhook(context.Background(), inc); err == nil {
+			t.Fatal("expected redirect webhook to fail")
+		}
+		if targetHit {
+			t.Fatal("webhook client must not follow redirects")
+		}
+	})
+}

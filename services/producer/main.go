@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	cryptorand "crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,7 @@ type Config struct {
 	RabbitMQURL      string
 	LogsQueue        string
 	HTTPAddr         string
+	IngestAPIKey     string
 	SimulateInterval time.Duration
 	Mode             string
 }
@@ -237,9 +239,15 @@ func (p *RabbitMQPublisher) Close() error {
 	return errors.Join(errs...)
 }
 
-// NewHTTPHandler creates the HTTP mux for /ingest and /healthz.
+// NewHTTPHandler creates the HTTP mux for /ingest and /healthz without API key auth.
 func NewHTTPHandler(pub Publisher, queueName string, logger *slog.Logger) http.Handler {
+	return NewHTTPHandlerWithAuth(pub, queueName, "", logger)
+}
+
+// NewHTTPHandlerWithAuth creates the HTTP mux for /ingest and /healthz with optional Bearer auth.
+func NewHTTPHandlerWithAuth(pub Publisher, queueName, ingestAPIKey string, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
+	expectedKey := strings.TrimSpace(ingestAPIKey)
 
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -265,6 +273,20 @@ func NewHTTPHandler(pub Publisher, queueName string, logger *slog.Logger) http.H
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 			return
+		}
+
+		if expectedKey != "" {
+			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+			const prefix = "Bearer "
+			if !strings.HasPrefix(authHeader, prefix) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or invalid bearer token"})
+				return
+			}
+			provided := strings.TrimSpace(strings.TrimPrefix(authHeader, prefix))
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(expectedKey)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
 		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, maxIngestBodyBytes)
@@ -383,6 +405,7 @@ func loadConfig(modeFlag string) Config {
 		RabbitMQURL:      envOrDefault("RABBITMQ_URL", defaultRabbitMQURL),
 		LogsQueue:        envOrDefault("LOGS_QUEUE", defaultLogsQueue),
 		HTTPAddr:         envOrDefault("HTTP_ADDR", defaultHTTPAddr),
+		IngestAPIKey:     strings.TrimSpace(os.Getenv("INGEST_API_KEY")),
 		SimulateInterval: interval,
 		Mode:             strings.ToLower(strings.TrimSpace(modeFlag)),
 	}
@@ -434,7 +457,7 @@ func main() {
 	if cfg.Mode == "http" || cfg.Mode == "both" {
 		srv := &http.Server{
 			Addr:              cfg.HTTPAddr,
-			Handler:           NewHTTPHandler(pub, cfg.LogsQueue, logger),
+			Handler:           NewHTTPHandlerWithAuth(pub, cfg.LogsQueue, cfg.IngestAPIKey, logger),
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 
