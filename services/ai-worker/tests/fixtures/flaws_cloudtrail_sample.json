@@ -1,0 +1,55 @@
+{
+  "source": "flaws.cloud public CloudTrail dataset schema (sanitized replay fixture)",
+  "Records": [
+    {
+      "eventVersion": "1.05",
+      "userIdentity": {
+        "type": "IAMUser",
+        "userName": "backup-readonly"
+      },
+      "eventTime": "2020-02-12T22:50:16Z",
+      "eventSource": "ec2.amazonaws.com",
+      "eventName": "DescribeInstances",
+      "awsRegion": "us-east-1",
+      "errorCode": "Client.UnauthorizedOperation",
+      "errorMessage": "Unauthorized operation: You are not authorized to perform ec2:DescribeInstances."
+    },
+    {
+      "eventVersion": "1.05",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::111122223333:assumed-role/level3/session"
+      },
+      "eventTime": "2020-02-12T22:52:01Z",
+      "eventSource": "iam.amazonaws.com",
+      "eventName": "ListUsers",
+      "awsRegion": "us-east-1",
+      "errorCode": "AccessDenied",
+      "errorMessage": "Unauthorized access: User is not authorized to perform iam:ListUsers."
+    },
+    {
+      "eventVersion": "1.05",
+      "userIdentity": {
+        "type": "IAMUser",
+        "userName": "ci-runner"
+      },
+      "eventTime": "2020-02-12T22:53:40Z",
+      "eventSource": "sts.amazonaws.com",
+      "eventName": "GetCallerIdentity",
+      "awsRegion": "us-east-1"
+    },
+    {
+      "eventVersion": "1.05",
+      "userIdentity": {
+        "type": "AssumedRole",
+        "arn": "arn:aws:sts::111122223333:assumed-role/app-worker/rds"
+      },
+      "eventTime": "2020-02-12T22:55:10Z",
+      "eventSource": "rds.amazonaws.com",
+      "eventName": "ExecuteStatement",
+      "awsRegion": "us-east-1",
+      "errorCode": "StatementTimeoutException",
+      "errorMessage": "Database connection pool db timeout while executing SQL query."
+    }
+  ]
+}
