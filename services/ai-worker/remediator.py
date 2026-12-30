@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -38,17 +39,74 @@ def _default_runner(cmd: list[str], timeout: int) -> subprocess.CompletedProcess
 
 
 @dataclass(frozen=True)
+class AutoRemediationPolicy:
+    """Bounded retry & GitOps escalation policy to prevent infinite remediation loops."""
+
+    max_retries: int = 2
+    cooldown_seconds: int = 900
+    gitops_repo: str = "Arda-Aras103/self-healing-cloud-agent"
+    gitops_base_branch: str = "main"
+
+
+@dataclass(frozen=True)
+class GitOpsPRDraft:
+    branch: str
+    base: str
+    title: str
+    body: str
+    patch_yaml: str
+
+
+@dataclass(frozen=True)
 class RemediationResult:
     action: str
-    status: str  # dry_run | executed | blocked_prod | escalated | no_action | rejected_unknown_action | failed
+    status: str  # dry_run | executed | blocked_prod | max_retries_exceeded | escalated | no_action | rejected_unknown_action | failed
     executed: bool
     dry_run: bool
     command: tuple[str, ...]
     output: str
+    gitops_pr_draft: GitOpsPRDraft | None = None
+
+
+def build_gitops_pr_draft(
+    *,
+    service: str,
+    environment: str,
+    action: str,
+    reason: str,
+    policy: AutoRemediationPolicy,
+) -> GitOpsPRDraft:
+    """Create a declarative Argo CD / Kustomize PR draft instead of imperative mutation."""
+    safe_svc = re.sub(r"[^a-zA-Z0-9-]", "-", service).strip("-") or "service"
+    branch = f"gitops/remediate-{environment}-{safe_svc}-{action}"
+    patch_yaml = (
+        f"apiVersion: apps/v1\n"
+        f"kind: Deployment\n"
+        f"metadata:\n"
+        f"  name: {safe_svc}\n"
+        f"  annotations:\n"
+        f"    aiops.opsguard.io/proposed-action: \"{action}\"\n"
+        f"    aiops.opsguard.io/environment: \"{environment}\"\n"
+    )
+    title = f"fix(gitops): remediate {service} ({environment}) via {action}"
+    body = (
+        f"## Automated AIOps GitOps Proposal (Dry-Run)\n"
+        f"- **Target:** `{service}` in `{environment}`\n"
+        f"- **Recommended Action:** `{action}`\n"
+        f"- **Trigger:** {reason}\n"
+        f"- **Policy:** `max_retries={policy.max_retries}`, `cooldown={policy.cooldown_seconds}s`\n"
+    )
+    return GitOpsPRDraft(
+        branch=branch,
+        base=policy.gitops_base_branch,
+        title=title,
+        body=body,
+        patch_yaml=patch_yaml,
+    )
 
 
 class SafeRemediator:
-    """Executes only allowlisted Ansible playbooks with dry-run and prod guardrails."""
+    """Executes only allowlisted Ansible playbooks with dry-run, retry-budget, and prod guardrails."""
 
     def __init__(
         self,
@@ -58,12 +116,17 @@ class SafeRemediator:
         dry_run: bool = True,
         timeout_seconds: int = 60,
         runner: CommandRunner | None = None,
+        policy: AutoRemediationPolicy | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self.playbooks_dir = Path(playbooks_dir).resolve()
         self.inventory_path = Path(inventory_path).resolve()
         self.dry_run = bool(dry_run)
         self.timeout_seconds = max(5, int(timeout_seconds))
         self._runner = runner or _default_runner
+        self.policy = policy or AutoRemediationPolicy()
+        self._clock = clock or time.monotonic
+        self._attempt_history: dict[tuple[str, str, str], list[float]] = {}
 
     def remediate(self, *, action: str, service: str, environment: str) -> RemediationResult:
         """Apply policy gates and optionally execute a vetted Ansible playbook."""
@@ -110,6 +173,13 @@ class SafeRemediator:
                 norm_env,
                 norm_service,
             )
+            draft = build_gitops_pr_draft(
+                service=norm_service or "unknown",
+                environment=norm_env,
+                action=norm_action,
+                reason="Protected environment requires declarative GitOps PR review.",
+                policy=self.policy,
+            )
             return RemediationResult(
                 action="escalate_human",
                 status="blocked_prod",
@@ -118,8 +188,9 @@ class SafeRemediator:
                 command=(),
                 output=(
                     f"Automated remediation '{norm_action}' is blocked for protected "
-                    f"environment '{norm_env}'; escalated to human operator."
+                    f"environment '{norm_env}'; escalated to human operator with GitOps PR draft."
                 ),
+                gitops_pr_draft=draft,
             )
 
         if not _SAFE_IDENT_RE.match(norm_service) or not _SAFE_IDENT_RE.match(norm_env):
@@ -136,6 +207,38 @@ class SafeRemediator:
                 command=(),
                 output="Unsafe characters in service or environment identifier.",
             )
+
+        # Gate 1b: Bounded retry budget per (service, env, action) within cooldown window.
+        now = self._clock()
+        key = (norm_service, norm_env, norm_action)
+        recent = [
+            ts
+            for ts in self._attempt_history.get(key, [])
+            if (now - ts) < self.policy.cooldown_seconds
+        ]
+        if len(recent) >= self.policy.max_retries:
+            self._attempt_history[key] = recent
+            draft = build_gitops_pr_draft(
+                service=norm_service,
+                environment=norm_env,
+                action=norm_action,
+                reason=f"Retry budget exhausted ({len(recent)}/{self.policy.max_retries} within {self.policy.cooldown_seconds}s).",
+                policy=self.policy,
+            )
+            return RemediationResult(
+                action="escalate_human",
+                status="max_retries_exceeded",
+                executed=False,
+                dry_run=self.dry_run,
+                command=(),
+                output=(
+                    f"Retry budget exceeded ({len(recent)}/{self.policy.max_retries}) for "
+                    f"{norm_service} ({norm_env}); escalated with GitOps PR draft."
+                ),
+                gitops_pr_draft=draft,
+            )
+        recent.append(now)
+        self._attempt_history[key] = recent
 
         return self._run_playbook(norm_action, norm_service, norm_env)
 

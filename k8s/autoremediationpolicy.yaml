@@ -1,0 +1,20 @@
+apiVersion: aiops.opsguard.io/v1alpha1
+kind: AutoRemediationPolicy
+metadata:
+  name: default-self-healing-policy
+  namespace: self-healing
+spec:
+  maxRetries: 2
+  cooldownSeconds: 900
+  protectedEnvironments:
+    - prod
+    - production
+  allowlistedActions:
+    - restart_service
+    - clear_cache
+    - cleanup_disk
+    - check_db_connections
+  gitopsEscalation:
+    mode: dry-run
+    repository: Arda-Aras103/self-healing-cloud-agent
+    baseBranch: main
