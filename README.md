@@ -2,6 +2,10 @@
 
 Event-driven AIOps pipeline built with Go, Python, RabbitMQ, PostgreSQL, and Ansible. Ingests structured service logs, classifies incidents with Gemini (with automatic deterministic fallback), runs strictly allowlisted Ansible remediation playbooks under dry-run and production guardrails, records an audit ledger in PostgreSQL, and routes high-severity alerts to downstream webhooks.
 
+## Demo
+
+![Self-Healing Cloud Agent Demo](assets/demo.gif)
+
 ## Architecture
 
 ```mermaid
@@ -106,8 +110,6 @@ This is a clean v1.0 reference implementation designed for local verification an
 - Real SSH host groups and least-privilege service accounts in `ansible/inventory.ini` (the checked-in inventory targets `localhost` for safe local dry-runs).
 - Prometheus `/metrics` endpoints and OpenTelemetry trace propagation across producer, worker, and receiver.
 
-## License
-
 ## Troubleshooting & Architectural Trade-offs
 
 - **Bounded Retry Loops vs. Blind Auto-Restart:** Early AIOps prototypes risk infinite restart loops when root cause is a bad config or OOM limit. `AutoRemediationPolicy` caps automated runs (`max_retries=2` per cooldown window) and escalates with a declarative Argo CD Kustomize GitOps PR draft instead of mutating live state.
@@ -121,5 +123,7 @@ docker compose down -v
 # Or on Kubernetes:
 kubectl delete -k k8s/
 ```
+
+## License
 
 MIT — see [LICENSE](LICENSE).
