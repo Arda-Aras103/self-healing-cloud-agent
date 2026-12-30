@@ -108,4 +108,18 @@ This is a clean v1.0 reference implementation designed for local verification an
 
 ## License
 
+## Troubleshooting & Architectural Trade-offs
+
+- **Bounded Retry Loops vs. Blind Auto-Restart:** Early AIOps prototypes risk infinite restart loops when root cause is a bad config or OOM limit. `AutoRemediationPolicy` caps automated runs (`max_retries=2` per cooldown window) and escalates with a declarative Argo CD Kustomize GitOps PR draft instead of mutating live state.
+- **Defense-in-Depth Production Guardrail:** Production environments (`prod`/`production`) are blocked at both policy evaluation and playbook execution layers—even in `--check` dry-run—generating a reviewable GitOps PR draft instead.
+- **Bearer Auth & SSRF Hardening:** `/ingest` requires a shared Bearer token, webhook clients disable redirects and block cloud metadata IPs (`169.254.169.254`), and Docker Compose binds ports to `127.0.0.1` by default.
+
+## Teardown / Cleanup
+
+```bash
+docker compose down -v
+# Or on Kubernetes:
+kubectl delete -k k8s/
+```
+
 MIT — see [LICENSE](LICENSE).
