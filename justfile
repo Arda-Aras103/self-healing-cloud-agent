@@ -18,7 +18,21 @@ lint:
     cd services/receiver && go vet ./...
 
 validate-yaml:
-    python3 -c "import yaml, glob; [yaml.safe_load(open(f)) for f in glob.glob('ansible/playbooks/*.yml') + ['docker-compose.yml']]"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    count=0
+    for f in ansible/playbooks/*.yml k8s/*.yaml api-tests/*.yaml docker-compose.yml; do
+      [ -f "$f" ] || continue
+      yq -e '.' "$f" >/dev/null
+      count=$((count + 1))
+    done
+    echo "Validated $count YAML files"
+
+sec-scan:
+    zizmor --no-progress --quiet .github/workflows
+
+api-ui:
+    posting --collection api-tests
 
 build-go:
     cd services/producer && go build ./...

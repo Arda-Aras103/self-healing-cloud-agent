@@ -1,0 +1,15 @@
+name: Ingest Prod Alert (Guardrail Escalation)
+method: POST
+url: http://127.0.0.1:8080/ingest
+headers:
+  - name: Content-Type
+    value: application/json
+body:
+  content: |
+    {
+      "service": "payments-api",
+      "environment": "prod",
+      "level": "CRITICAL",
+      "message": "OOMKilled worker process — memory saturation 99%"
+    }
+  content_type: application/json

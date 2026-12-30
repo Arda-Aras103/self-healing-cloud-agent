@@ -1,0 +1,15 @@
+name: Ingest Cache Alert (Dev — Allowlisted)
+method: POST
+url: http://127.0.0.1:8080/ingest
+headers:
+  - name: Content-Type
+    value: application/json
+body:
+  content: |
+    {
+      "service": "catalog-api",
+      "environment": "dev",
+      "level": "WARN",
+      "message": "Redis cache hit ratio dropped to 12% due to stale keys"
+    }
+  content_type: application/json

@@ -1,0 +1,15 @@
+name: Ingest Disk Alert (Staging — Allowlisted)
+method: POST
+url: http://127.0.0.1:8080/ingest
+headers:
+  - name: Content-Type
+    value: application/json
+body:
+  content: |
+    {
+      "service": "media-ingestor",
+      "environment": "staging",
+      "level": "ERROR",
+      "message": "Disk usage at 96% on /var/log/app volume"
+    }
+  content_type: application/json
