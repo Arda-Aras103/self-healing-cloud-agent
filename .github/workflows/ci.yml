@@ -71,3 +71,11 @@ jobs:
       - name: Validate Ansible playbooks and Docker Compose
         run: |
           python -c "import yaml, glob; files = glob.glob('ansible/playbooks/*.yml') + ['docker-compose.yml']; [yaml.safe_load(open(f)) for f in files]; print(f'Validated {len(files)} YAML files')"
+      - name: K8s Workload Rubric Gate (offline)
+        run: |
+          for f in k8s/*.yaml; do
+            if grep -q "containers:" "$f"; then
+              echo "Evaluating $f"
+              python3 scripts/rubric_eval.py --preset k8s-manifest --file "$f" --offline --min-score 100
+            fi
+          done
