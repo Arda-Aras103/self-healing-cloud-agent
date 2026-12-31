@@ -11,7 +11,7 @@ try:
 except ImportError:  # pragma: no cover - optional when running minimal test env
     load_dotenv = None
 
-VALID_AI_MODES = frozenset({"auto", "gemini", "mock"})
+VALID_AI_MODES = frozenset({"auto", "gemini", "decision2", "mock"})
 
 
 def _parse_bool(raw: str | None, default: bool) -> bool:

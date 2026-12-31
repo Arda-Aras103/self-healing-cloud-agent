@@ -224,6 +224,12 @@ class LogAnalyzer:
         if self.ai_mode == "mock":
             return deterministic_analyze(log_entry)
 
+        if self.ai_mode == "decision2":
+            from decision_router import DecisionPolicyRouter
+
+            router = DecisionPolicyRouter(api_key=self.api_key, client=self._client)
+            return router.route(log_entry).result
+
         if self.ai_mode == "auto" and not self.api_key and self._client is None:
             return deterministic_analyze(log_entry)
 
