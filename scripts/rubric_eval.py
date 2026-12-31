@@ -256,11 +256,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
     args = ap.parse_args(argv)
 
-    content = (
-        args.file.read_text(encoding="utf-8", errors="replace")
-        if args.file
-        else sys.stdin.read()
-    )
+    if args.file:
+        if not args.file.is_file():
+            sys.stderr.write(f"error: file not found: {args.file}\n")
+            return 2
+        content = args.file.read_text(encoding="utf-8", errors="replace")
+    else:
+        content = sys.stdin.read()
     if not content.strip():
         sys.stderr.write("error: empty input\n")
         return 2
