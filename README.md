@@ -8,19 +8,9 @@ Event-driven AIOps pipeline built with Go, Python, RabbitMQ, PostgreSQL, and Ans
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    HTTP["HTTP Client<br/>POST /ingest"] --> Producer["Go Producer<br/>HTTP API + Simulator"]
-    Producer --> LogsQ[("RabbitMQ<br/>logs_queue")]
-    LogsQ --> Worker["Python AI Worker<br/>Gemini + Rule Fallback"]
-    Worker --> Policy{"Safety Guardrails<br/>Allowlist + Dry-Run + Prod Block"}
-    Policy -- "dev / staging allowlisted" --> Ansible["Ansible Playbooks<br/>--check by default"]
-    Policy -- "prod or unknown action" --> Escalate["Escalate to Human"]
-    Worker --> PG[("PostgreSQL 15<br/>incidents ledger")]
-    Worker --> IncQ[("RabbitMQ<br/>incidents_queue")]
-    IncQ --> Receiver["Go Receiver<br/>Manual Ack/Nack Router"]
-    Receiver -- "HIGH / CRITICAL" --> Webhook["Alert Webhook<br/>HTTP POST"]
-```
+![Self-Healing Cloud Agent architecture](docs/architecture.svg)
+
+> Source: [docs/architecture.d2](docs/architecture.d2) — rebuild with `d2 docs/architecture.d2 docs/architecture.svg --theme=200 --pad=24`.
 
 ## Components
 

@@ -1,0 +1,108 @@
+# Self-Healing Cloud Agent Architecture (SSOT)
+# Render: d2 docs/architecture.d2 docs/architecture.svg --theme=200 --pad=24
+
+direction: right
+
+vars: {
+  d2-config: {
+    layout-engine: dagre
+    theme: 200
+  }
+}
+
+style: {
+  fill: "#1a1b26"
+}
+
+classes: {
+  node: {
+    style: {
+      fill: "#24283b"
+      stroke: "#7aa2f7"
+      stroke-width: 2
+      font-color: "#c0caf5"
+      border-radius: 8
+    }
+  }
+  guard: {
+    style: {
+      fill: "#24283b"
+      stroke: "#f7768e"
+      stroke-width: 2
+      font-color: "#f5e0dc"
+      border-radius: 8
+    }
+  }
+  queue: {
+    shape: queue
+    style: {
+      fill: "#1f2335"
+      stroke: "#bb9af7"
+      stroke-width: 2
+      font-color: "#d5dcfc"
+    }
+  }
+  data: {
+    shape: cylinder
+    style: {
+      fill: "#1f2335"
+      stroke: "#73daca"
+      stroke-width: 2
+      font-color: "#c0caf5"
+    }
+  }
+  safe: {
+    style: {
+      fill: "#1f2335"
+      stroke: "#9ece6a"
+      stroke-width: 2
+      font-color: "#c0caf5"
+      border-radius: 8
+    }
+  }
+  group: {
+    style: {
+      fill: "#16161e"
+      stroke: "#414868"
+      stroke-dash: 4
+      font-color: "#a9b1d6"
+      border-radius: 10
+    }
+  }
+  edge: {
+    style: {
+      stroke: "#7dcfff"
+      stroke-width: 2
+      font-color: "#a9b1d6"
+    }
+  }
+}
+
+ingest: HTTP POST /ingest\n(or Log Simulator) { class: node }
+producer: Go Producer\n(HTTP API + /healthz) { class: node }
+logs_q: RabbitMQ\nlogs_queue { class: queue }
+
+worker_box: Python AI Worker {
+  class: group
+  analyzer: Incident Analyzer\n(Gemini API +\nDeterministic Fallback) { class: node }
+  guardrails: 3-Layer Safety Guardrails\n1. Strict Action Allowlist\n2. Dry-Run (--check) Default\n3. Double-Gate env=prod Block { class: guard }
+
+  analyzer -> guardrails: Structured JSON { class: edge }
+}
+
+ansible: Ansible Playbooks\n(--check + prod assert) { class: safe }
+escalate: Human Escalation\n(prod / unknown action) { class: guard }
+pg: PostgreSQL 15\nincidents ledger { class: data }
+inc_q: RabbitMQ\nincidents_queue { class: queue }
+receiver: Go Receiver\n(Manual Ack/Nack) { class: node }
+webhook: Alert Webhook\n(HIGH / CRITICAL) { class: safe }
+
+ingest -> producer: JSON Event { class: edge }
+producer -> logs_q: Publish { class: edge }
+logs_q -> worker_box.analyzer: Consume { class: edge }
+worker_box.guardrails -> ansible: dev/staging\nallowlisted { class: edge }
+worker_box.guardrails -> escalate: env=prod or\nblocked { class: edge }
+worker_box.guardrails -> pg: Audit Ledger { class: edge }
+worker_box.guardrails -> inc_q: Publish Incident { class: edge }
+inc_q -> receiver: Manual Ack { class: edge }
+receiver -> webhook: Severity Route { class: edge }
